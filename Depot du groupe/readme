@@ -1,1 +1,66 @@
-
+Synthèse académique — Estimation du montant d’un sinistre (Allstate)
+Groupe 5 — Sujet 4 · HOUNSOU Joamour Cadmon Bedwin (P1), AGON KINHOU Fifamè Nathalie Ariane (P2), YOVOGAN Curticia (P3)
+1. Objectif et métrique
+Le projet consiste à prédire le montant loss d’un sinistre d’assurance à partir de caractéristiques anonymisées du dossier. Les prédictions portent sur le fichier à estimer (a_estimer.csv, renommé test.csv dans le dépôt) et sont jugées par la MAE (erreur absolue moyenne), exprimée en euros.
+Le choix de la MAE se justifie par la forme des montants : ils sont très dispersés (moyenne d’environ 3 000, maximum au-delà de 100 000). Une métrique quadratique, comme la RMSE, serait dominée par quelques très gros sinistres. La MAE est plus lisible et plus stable, et elle a une propriété utile : la constante qui la minimise est la médiane, non la moyenne. Les mesures de l’étape 1.11 le confirment : la médiane obtient une MAE d’environ 1 810, contre environ 1 968 pour la moyenne.
+Ces deux constantes servent de références sans modèle. La moyenne est le plancher de l’énoncé, la médiane est la référence à battre. Un modèle qui ne fait pas mieux que la médiane n’apporte rien.
+2. Les données
+Le jeu d’apprentissage compte 150 654 lignes et 132 colonnes : 116 variables catégorielles (cat1 à cat116), 14 variables continues (cont1 à cont14), la colonne id et la cible loss. Le fichier à estimer compte 37 664 lignes, sans loss. Aucune valeur manquante n’a été trouvée dans l’une ou l’autre table.
+Les variables catégorielles ont entre 2 et 317 modalités ; cat116 est la plus riche. Cette cardinalité guide le choix de l’encodage (voir la section 5). Les variables cat sont typées en category à l’étape 1.3, ce qui réduit l’empreinte mémoire sans changer les scores.
+La cible est fortement asymétrique : beaucoup de petits sinistres, quelques très gros. Cette forme explique deux décisions : la médiane comme référence, et l’essai d’une cible transformée par log1p, qui rend la distribution plus symétrique avant l’apprentissage, avant de revenir aux euros avec expm1.
+3. Qualité des données et fuites
+Les contrôles de qualité couvrent les valeurs impossibles (montants négatifs ou nuls, infinis, modalités vides), les plages des variables continues entre les deux fichiers, les doublons et les fuites.
+• Doublons : deux lignes du jeu d’apprentissage ont exactement les mêmes variables avec des montants différents. C’est un cas marginal, sans effet sur la méthode.
+• Modalités inconnues : cinq variables catégorielles du fichier à estimer contiennent des modalités jamais vues à l’apprentissage. La préparation les code -1 (« inconnue ») au lieu de provoquer une erreur.
+• Fuites : une fuite est une information qui n’existerait pas au moment réel de la prédiction. Trois vérifications ont été faites : la cible est absente du fichier à estimer, aucun id n’est commun aux deux tables, et la colonne id n’a pas de lien exploitable avec la cible (corrélation de Spearman d’environ −0,003). L’ajout de id comme variable (étape 4.1) ne change rien au-delà du bruit. La décision est donc de ne pas l’utiliser : c’est un identifiant sans signification métier.
+4. Protocole de validation
+Un score calculé sur les données d’entraînement est toujours trop optimiste. Chaque modèle est donc évalué sur des données qu’il n’a pas vues.
+Le protocole de référence est une validation croisée à 5 plis stratifiés sur la taille du sinistre (étape 2.1). La stratification garantit que chaque pli contient des petits et des gros sinistres : on découpe les montants en dix tranches et on isole le 1 % le plus lourd. Un seul découpage dépendrait trop de la chance ; cinq plis donnent un score moyen et une dispersion.
+La barre de bruit est l’écart-type des scores des cinq plis. Pour le modèle de boosting de référence, elle est d’environ 8 points de MAE. Une différence entre deux essais inférieure à cette barre n’est pas une amélioration démontrée.
+L’étanchéité du découpage est vérifiée à l’étape 2.4 : aucune ligne ni aucun id n’est commun entre entraînement et validation, et chaque sinistre est validé exactement une fois. Surtout, l’encodage est toujours appris sur le pli d’entraînement seul, puis appliqué tel quel à la validation. Préparer les données avant de les découper laisserait entrer de l’information de validation dans l’entraînement, et le score deviendrait trop optimiste.
+Tous les essais comparables doivent utiliser les mêmes plis. Dans le projet, les séances 2 et 4 ont par endroits employé des protocoles différents (plis stratifiés, KFold de graine 0, découpage 80/20). Les chiffres restent cohérents entre eux, mais cette hétérogénéité est une limite reconnue (section 9).
+5. Préparation des variables
+La préparation est écrite une seule fois, dans une fonction unique, appelée à l’entraînement (elle apprend l’encodage) et à la prédiction (elle l’applique). Deux versions distinctes finiraient par diverger, avec des erreurs silencieuses. Les colonnes id et loss n’entrent jamais dans les variables.
+Trois encodages ont été mesurés à l’étape 3.3 en colonnes, temps et mémoire :
+• Ordinal : compact, une colonne par variable. Il convient aux arbres, aux forêts et au boosting, qui coupent par seuils.
+• One-hot : une colonne par modalité. Il convient au modèle linéaire, mais devient volumineux avec cat116 et ses 317 modalités ; les modalités rares sont regroupées.
+• Fréquence : remplace la modalité par sa fréquence d’apparition. Il apporte l’information de rareté.
+Le centrage-réduction des variables continues n’est appliqué que pour le modèle linéaire, qui compare des coefficients et exige donc une échelle commune. Un arbre coupe par seuils : l’échelle ne change pas ses coupures.
+6. Les modèles et leurs résultats
+Quatre familles ont été comparées sur les mêmes plis (séance 3) : un modèle linéaire (Ridge), un arbre seul, une forêt et un boosting (HistGradientBoostingRegressor). Le boosting construit des petits arbres successifs, chacun corrigeant les erreurs des précédents. Avec la perte absolute_error, il optimise directement la MAE, donc cible la médiane conditionnelle.
+Le boosting est le meilleur candidat. En validation croisée, sa MAE est d’environ 1 169, contre environ 1 810 pour la médiane : un gain d’environ 35 %. L’arbre seul risque le sur-apprentissage ou le sous-apprentissage selon sa profondeur. La forêt moyenne beaucoup d’arbres mais n’apprend pas séquentiellement de ses erreurs.
+Le sur-apprentissage est le fait de mémoriser le bruit de l’entraînement. Son signe est un excellent score d’entraînement et un mauvais score de validation, d’où l’importance de ne juger que sur la validation.
+7. Les essais contrôlés (séance 4)
+La séance 4 applique la règle de ne changer qu’une chose à la fois, pour pouvoir attribuer un écart à sa cause. Les résultats sont lus à la lumière de la barre de bruit.
+• Profondeur et taux d’apprentissage : chaque paramètre est modifié seul. Un taux d’apprentissage plus petit, avec le même nombre d’itérations, apprend moins : un résultat moins bon ne prouve donc pas que le paramètre est mauvais. Il faudrait aussi augmenter le nombre d’itérations.
+• Famille de modèle : passer du boosting au Ridge, à pipeline constant, mesure l’apport de la famille seule.
+• Cible et encodage : la cible en log est testée seule, puis combinée à une perte quadratique en essai séparé, signalé comme à deux changements. Sur le découpage de l’étape 4, la cible en log est un peu meilleure (environ 1 154 contre 1 159), mais l’écart est dans le bruit.
+• Type des colonnes : object contre category donne exactement le même score, car l’encodeur produit les mêmes codes.
+• Graine : changer la graine déplace légèrement le score ; si l’écart reste sous la barre de bruit, on le traite comme du hasard.
+• Seuil de décision : non applicable. La MAE porte sur un montant continu, il n’y a pas de décision binaire.
+L’analyse par segment (étape 4.9) montre que le modèle se trompe surtout sur les sinistres les plus lourds. C’est une association entre le niveau de loss et l’erreur, non une relation de cause.
+8. Modèle final et organisation du dépôt
+Le modèle final est choisi automatiquement : parmi les candidats, celui qui a la plus faible MAE en validation croisée sur les mêmes cinq plis. Il est ensuite ré-entraîné sur tout le jeu d’apprentissage pour prédire le fichier à estimer. La soumission contient les colonnes id et loss, avec quatre contrôles de sortie : même nombre de lignes, aucune valeur manquante, prédictions strictement positives, mêmes id que le fichier à estimer.
+Le dépôt suit un squelette imposé, où chaque fichier a un rôle précis :
+• main.py : point d’entrée ; il appelle les modules et ne calcule rien.
+• config.py : chemins, graine (42), nombre de plis, noms de colonnes.
+• src/donnees.py : chargement, inventaire, contrôle de qualité.
+• src/decoupage.py : plis de validation, découpage 80/20, contrôle d’étanchéité.
+• src/preparation.py : la fonction de préparation unique.
+• src/modeles.py : les candidats, l’entraînement et la prédiction.
+• src/mesures.py : métrique, barre de bruit, coût asymétrique.
+• src/essais.py : le registre des essais, une fonction par essai.
+• src/rapport.py : soumission et figures.
+• carnet.ipynb : le carnet de groupe, conservé.
+Pour reproduire les résultats : installer les dépendances (requirements.txt), placer train.csv et test.csv dans data/, puis lancer python main.py. La graine fixe garantit des résultats identiques d’une exécution à l’autre. Ajouter un essai ne demande que d’écrire une fonction décorée dans essais.py.
+9. Limites et perspectives
+• Réglage des hyperparamètres : il se limite à quelques essais isolés, sans recherche systématique.
+• Protocoles de validation : ils diffèrent d’une séance et d’un membre à l’autre ; unifier sur les cinq plis communs serait plus rigoureux.
+• Famille de modèles : le modèle final appartient à une seule famille, le boosting ; un mélange de modèles pourrait mieux faire.
+• Gros sinistres : ils restent le point faible du modèle.
+• Résultats : les valeurs chiffrées de ce document proviennent des exécutions Kaggle ; elles doivent être revérifiées après la dernière exécution du dépôt.
+10. Répartition du travail
+• P1, HOUNSOU Joamour : inventaire (1.1), doublons (1.8), fuites (1.7), métrique (1.11) ; découpage en plis (2.1), étanchéité (2.4), tableau d’essais (2.7) ; séance 3 (préparation et quatre familles de modèles).
+• P2, AGON KINHOU Ariane : chargement et typage (1.2, 1.3), valeurs impossibles (1.5), plancher (1.10) ; barre de bruit (2.2) et premier modèle (2.5) ; essais de paramètres, de famille, de cible et d’encodage (4.3 à 4.7).
+• P3, YOVOGAN Curticia : cardinalité (1.4), trous (1.6), cibles (1.9), coût des erreurs (1.12) ; plancher de contrôle (2.3) et comparaisons (2.6) ; ajout de id, types de colonnes, graine, analyse des erreurs et modèle final (4.1, 4.2, 4.8, 4.9, 4.10).
+Usage de l’IA : à déclarer conformément aux consignes du cours. Chaque membre doit pouvoir expliquer et refaire les parties qu’il présente.
